@@ -1,0 +1,41 @@
+@startuml
+autonumber
+actor "Оператор" as Operator
+participant "MES UI" as UI
+participant "MES API" as API
+database "Redis" as Redis
+database "MES DB" as DB
+queue "RabbitMQ" as MQ
+participant "CRM API" as CRM
+database "Shop DB" as ShopDB
+
+== Чтение списка заказов ==
+Operator -> UI: Открыть список заказов
+UI -> API: GET /orders?status=...&page=...
+API -> Redis: GET mes:orders:v{orders_version}:{status|all}:{page}:{size}:{sort}
+alt Попадание в кеш
+  Redis --> API: Список заказов
+else Промах
+  API -> DB: SELECT заказы с фильтром и пагинацией
+  DB --> API: Строки
+  API -> Redis: SET key, TTL 30s
+end
+API --> UI: Список заказов
+UI --> Operator: Список заказов
+
+== Изменение статуса заказа ==
+Operator -> UI: Изменить статус заказа
+UI -> API: PATCH /orders/{id}/status
+API -> DB: UPDATE status
+API -> Redis: INCR orders:version
+API -> MQ: Опубликовать событие статуса
+MQ -> CRM: Получить событие статуса
+CRM -> ShopDB: Обновить статус заказа
+API --> UI: OK
+UI --> Operator: Статус изменен
+note right of Redis
+  Старые ключи живут до TTL
+  и больше не читаются
+end note
+note over API: При новом заказе версия тоже увеличивается
+@enduml
